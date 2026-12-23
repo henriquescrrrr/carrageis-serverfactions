@@ -3,6 +3,7 @@ package pt.henrique.serverfactions.listener;
 import pt.henrique.serverfactions.ServerFactions;
 import pt.henrique.serverfactions.manager.FactionManager;
 import org.bukkit.entity.AnimalTamer;
+import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -11,6 +12,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityPotionEffectEvent;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.projectiles.ProjectileSource;
 
 /**
@@ -28,16 +31,40 @@ public class FriendlyFireListener implements Listener {
     public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player victim)) return;
 
-        Player attacker = resolveAttacker(event);
-        if (attacker == null || attacker.equals(victim)) return;
-
-        ServerFactions plugin = ServerFactions.getInstance();
-        if (plugin.getConfigManager().isFriendlyFire()) return; // friendly fire allowed, do nothing
-
-        FactionManager fm = plugin.getFactionManager();
-        if (fm.areInSameFaction(attacker.getUniqueId(), victim.getUniqueId())) {
+        if (isBlocked(resolveAttacker(event), victim)) {
             event.setCancelled(true); // friendly fire disabled, block damage
         }
+    }
+
+    /**
+     * Freezing (26.4) deals its damage over time with no attacker, and unlike poison it
+     * kills, so the damage handler cannot tell a faction mate threw it. The effect is
+     * refused when a splash, a lingering cloud or a tipped arrow would apply it.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onFreezingApplied(EntityPotionEffectEvent event) {
+        if (event.getNewEffect() == null || !event.getModifiedType().equals(PotionEffectType.FREEZING)) return;
+        if (!(event.getEntity() instanceof Player victim)) return;
+
+        Player attacker = switch (event.getCause()) {
+            case POTION_SPLASH, ARROW -> event.getSource() instanceof Player player ? player : null;
+            case AREA_EFFECT_CLOUD -> event.getSource() instanceof AreaEffectCloud cloud
+                    && cloud.getSource() instanceof Player player ? player : null;
+            default -> null;
+        };
+        if (isBlocked(attacker, victim)) {
+            event.setCancelled(true);
+        }
+    }
+
+    private boolean isBlocked(Player attacker, Player victim) {
+        if (attacker == null || attacker.equals(victim)) return false;
+
+        ServerFactions plugin = ServerFactions.getInstance();
+        if (plugin.getConfigManager().isFriendlyFire()) return false; // friendly fire allowed, do nothing
+
+        FactionManager fm = plugin.getFactionManager();
+        return fm.areInSameFaction(attacker.getUniqueId(), victim.getUniqueId());
     }
 
     /**
